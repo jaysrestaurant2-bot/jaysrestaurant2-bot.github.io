@@ -1587,7 +1587,7 @@ async function refreshList(){
       } else if(r.type==='sales'){
         const pay=(r.sales&&r.sales.pay)||[]; const diff=pay.reduce((s,p)=>s+((p.counted||0)-(p.expected||0)),0);
         const settle=(r.sales&&r.sales.settle)?' · <span class="muted">'+esc(r.sales.settle)+'</span>':'';
-        return '<div><b>'+esc(r.runner||'(no employee)')+'</b> <span class="badge '+r.status+'">'+r.status+'</span><div class="meta">Difference: <span class="variance '+(diff<0?'short':'ok')+'">'+(diff>=0?'+ ':'– ')+M(Math.abs(diff))+'</span>'+settle+'</div></div><div><button class="btn ghost small" onclick="openSales(\''+r.id+'\')">Open</button> '+delBtn+'</div>';
+        return '<div><b>'+esc(r.runner||'(no employee)')+'</b> <span class="badge '+r.status+'">'+r.status+'</span><div class="meta">Difference: <span class="variance '+(allowDiff(diff)<0?'short':'ok')+'">'+(diff>=0?'+ ':'– ')+M(Math.abs(diff))+'</span>'+settle+'</div></div><div><button class="btn ghost small" onclick="openSales(\''+r.id+'\')">Open</button> '+delBtn+'</div>';
       } else {
         const spent=(r.purchases||[]).reduce((s,b)=>s+(b.amount!=null?b.amount:((b.cash||0)+(b.card||0))),0);
         const trip=(r.trips||[]).reduce((s,t)=>s+(t.fee||0),0);
@@ -1708,10 +1708,10 @@ function reportSales(){
   let td=0; const pr=(s.pay||[]).map(p=>{ const diff=(p.counted||0)-(p.expected||0); td+=diff; return [esc(p.type),M(p.counted||0),M(p.expected||0),'<span class="'+(diff<0?'rpt-neg':'rpt-pos')+'">'+M(diff)+'</span>']; });
   h+='<h3>Counted vs POS</h3>'+rptTable(['Payment type','Counted (M)','Expected (M)','Difference'],pr);
   h+='<div class="rpt-tot">Opening float '+M(d.cash_float||0)+' + cash counted '+M((s.pay||[]).filter(p=>p.type==='Cash').reduce((a,p)=>a+(p.counted||0),0))+' = Total cash '+M((d.cash_float||0)+(s.pay||[]).filter(p=>p.type==='Cash').reduce((a,p)=>a+(p.counted||0),0))+'</div>';
-  h+='<div class="rpt-tot">Tips: '+M(s.tips||0)+' &nbsp;&middot;&nbsp; Total difference: <span class="'+(td<0?'rpt-neg':'rpt-pos')+'">'+M(td)+'</span></div>';
+  h+='<div class="rpt-tot">Tips: '+M(s.tips||0)+' &nbsp;&middot;&nbsp; Total difference: <span class="'+(allowDiff(td)<0?'rpt-neg':'rpt-pos')+'">'+M(td)+'</span></div>';
   const shRcpts=(Array.isArray(s.shortageReceipts)&&s.shortageReceipts.length)?s.shortageReceipts:(s.shortageReceipt&&s.shortageReceipt.url?[s.shortageReceipt]:[]);
   if(s.explanation) h+='<h3>Shortage explanation</h3><div style="font-size:12px;">'+esc(s.explanation)+(shRcpts.length?' &nbsp;('+shRcpts.length+' receipt'+(shRcpts.length>1?'s':'')+' attached)':'')+'</div>';
-  if(s.explainedAmt||s.settle){ const dff=(s.pay||[]).reduce((a,p)=>a+((p.counted||0)-(p.expected||0)),0); const shg=dff<0?-dff:0; const rm=Math.max(0,shg-(s.explainedAmt||0));
+  if(s.explainedAmt||s.settle){ const dff=allowDiff((s.pay||[]).reduce((a,p)=>a+((p.counted||0)-(p.expected||0)),0)); const shg=dff<0?-dff:0; const rm=Math.max(0,shg-(s.explainedAmt||0));
     h+='<div class="rpt-tot">Total short: '+M(shg)+' &nbsp;&middot;&nbsp; Explained: '+M(s.explainedAmt||0)+' &nbsp;&middot;&nbsp; Remaining: '+M(rm)+(s.settle?(' &middot; '+esc(s.settle)):'')+'</div>'; }
   h+=rptSign(d.runner,d.approver,d.approved_at); return h;
 }
@@ -2103,10 +2103,10 @@ async function migrateAllPettySyncs(){
 const DENOMS=[200,100,50,20,10,5,2,1,0.5];
 const SALES_PAY=['Cash','M-Pesa','ECOCASH','NetBank','Tyme Bank','Post Bank'];
 /* Waitron names for the cash-up dropdown — edit this list anytime. */
-/* Rounding allowance: a drawer that is OVER by less than this (customers rounding up, e.g. M290.90 -> M291) counts as balanced.
-   Over by this much or more is a real over and is flagged. Shortages are never forgiven. */
-const OVER_ALLOWANCE=5;
-function allowOver(d){ return (d>0 && d<OVER_ALLOWANCE) ? 0 : d; }
+/* Rounding allowance: a drawer that is over OR short by less than this (cents rounding, e.g. M290.90 -> M291) counts as balanced.
+   Over or short by this much or more is flagged, for the full amount. */
+const DRAWER_ALLOWANCE=5;
+function allowDiff(d){ return Math.abs(d)<DRAWER_ALLOWANCE-0.005 ? 0 : d; }
 const WAITRON_NAMES=['Lizzy','Twinpy','Chief','Mampe','Morie','Thato','David','Limpho','Mpho','Julie'];
 function blankSales(){
   return {id:null, type:'sales', date:new Date().toISOString().slice(0,10), status:'draft', runner:'', cash_float:0,
@@ -2232,8 +2232,8 @@ function recalcS(){
     const d=tr.querySelector('.payDiff'); if(d){ d.textContent=(diff>=0?'+ ':'– ')+M(Math.abs(diff));
     d.className='num payDiff '+(Math.abs(diff)<0.005?'':(diff<0?'variance short':'variance ok')); }
   });
-  const rawDiff=totalDiff; totalDiff=allowOver(totalDiff);
-  const td=document.getElementById('sTotalDiff'); td.textContent=(rawDiff>=0?'+ ':'– ')+M(Math.abs(rawDiff))+((rawDiff>0.005&&totalDiff===0)?' (within allowance)':'');
+  const rawDiff=totalDiff; totalDiff=allowDiff(totalDiff);
+  const td=document.getElementById('sTotalDiff'); td.textContent=(rawDiff>=0?'+ ':'– ')+M(Math.abs(rawDiff))+((Math.abs(rawDiff)>0.005&&totalDiff===0)?' (within allowance)':'');
   td.className='num variance '+(Math.abs(totalDiff)<0.005?'ok':(totalDiff<0?'short':'ok'));
   const shortage = totalDiff<0 ? -totalDiff : 0;
   const explained = parseFloat((document.getElementById('sExplainedAmt')||{}).value)||0;
@@ -2459,7 +2459,7 @@ async function loadSummary(){
   await syncPettyToSummaryUI(date, rows, ded);
   const shortageRecs=[];
   rows.filter(r=>r.type==='sales'&&r.sales&&r.sales.settle==='Owed — deduct from salary'&&!r.sales.shortage_cleared).forEach(r=>{
-    const s=r.sales; const diff=(s.pay||[]).reduce((a,p)=>a+((p.counted||0)-(p.expected||0)),0);
+    const s=r.sales; const diff=allowDiff((s.pay||[]).reduce((a,p)=>a+((p.counted||0)-(p.expected||0)),0));
     const rem=Math.max(0,(diff<0?-diff:0)-(s.explainedAmt||0));
     if(rem>0.005) shortageRecs.push({id:r.id,runner:r.runner||'?',date:r.date||'',amount:rem});
   });
@@ -2613,7 +2613,7 @@ function drawerTotals(r){
   // "Charged as X → Should be Y" means: reduce X's expected, increase Y's expected.
   // Net effect on total diff = 0 (corrections cancel out across types), so byType and cash are unchanged.
   const corrs=Array.isArray(s.corrections)?s.corrections.filter(c=>c.amount>0):[];
-  diff=allowOver(diff);
+  diff=allowDiff(diff);
   const shortage=diff<0?-diff:0;
   const remaining=Math.max(0,shortage-(s.explainedAmt||0));
   const paidShortage=(s.settle==='Paid immediately')?remaining:0;
@@ -2698,7 +2698,7 @@ async function loadShortages(){
   let rows=[]; try{ rows=await Store.list(); }catch(e){}
   const recs=rows.filter(r=>r.type==='sales' && _shIn(r.date,month));
   shItems=[]; shOwedMap={};
-  recs.forEach(r=>{ const s=r.sales||{}; const diff=(s.pay||[]).reduce((a,p)=>a+((p.counted||0)-(p.expected||0)),0); const shortage=diff<0?-diff:0;
+  recs.forEach(r=>{ const s=r.sales||{}; const diff=allowDiff((s.pay||[]).reduce((a,p)=>a+((p.counted||0)-(p.expected||0)),0)); const shortage=diff<0?-diff:0;
     if(shortage<=0) return;
     const explained=s.explainedAmt||0; const remaining=Math.max(0,shortage-explained);
     shItems.push({date:r.date,name:r.runner||'?',shortage,explained,remaining,settle:s.settle||'',source:'drawer'});
@@ -2785,7 +2785,7 @@ function drawerRange(anchor,period){
 function _drNorm(r){
   const s=r.sales||{}; const pay=s.pay||[];
   const sales=pay.reduce((a,p)=>a+(p.expected||0),0), counted=pay.reduce((a,p)=>a+(p.counted||0),0);
-  const diff=allowOver(counted-sales); const short=diff<-0.005?-diff:0;
+  const diff=allowDiff(counted-sales); const short=diff<-0.005?-diff:0;
   const byType={}; pay.forEach(p=>{ byType[p.type]={counted:p.counted||0,expected:p.expected||0}; });
   const corr=Array.isArray(s.corrections)?s.corrections.filter(c=>c.amount>0):[];
   corr.forEach(c=>{ if(byType[c.from]) byType[c.from].expected-=c.amount; if(byType[c.to]) byType[c.to].expected+=c.amount; });
