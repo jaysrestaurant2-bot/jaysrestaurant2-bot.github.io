@@ -2112,7 +2112,7 @@ const SALES_PAY=['Cash','M-Pesa','ECOCASH','NetBank','Tyme Bank','Post Bank'];
    Over or short by this much or more is flagged, for the full amount. */
 const DRAWER_ALLOWANCE=5;
 function allowDiff(d){ return Math.abs(d)<DRAWER_ALLOWANCE-0.005 ? 0 : d; }
-const WAITRON_NAMES=['Lizzy','Twinpy','Chief','Mampe','Morie','Thato','David','Limpho','Mpho','Julie'];
+const WAITRON_NAMES=['Lizzy','Twinpy','Chief','Mampe','Thato','David','Limpho','Mpho','Julie'];
 function blankSales(){
   return {id:null, type:'sales', date:new Date().toISOString().slice(0,10), status:'draft', runner:'', cash_float:0,
     sales:{denoms:{},tips:0,pay:[]},
