@@ -1834,7 +1834,13 @@ async function showApp(session){
 let listMode='po';
 let dateFilter=null;
 function setDateFilter(d){ dateFilter=d; refreshList(); }
-function waitronNames(){ const t=TEAM.filter(t=>t.role==='waitron').map(t=>t.name||t.email); return t.length?t:WAITRON_NAMES; }
+/* "Waitron" is the shared login, not a person: never offer or keep it as someone's name. */
+function realName(n){ return /^\s*waitrons?\s*$/i.test(n||'') ? '' : (n||''); }
+/* Name dropdown with no silent default: the user must pick a person. */
+function fillNameSelect(sel,names,chosen){
+  sel.innerHTML='<option value="">— Select your name —</option>'+names.map(n=>'<option'+(n===chosen?' selected':'')+'>'+esc(n)+'</option>').join('');
+}
+function waitronNames(){ const t=TEAM.filter(t=>t.role==='waitron').map(t=>t.name||t.email).filter(realName); return t.length?t:WAITRON_NAMES; }
 function setMode(m){ listMode=m; dateFilter=null; updateModeUI(); refreshList(); }
 function updateModeUI(){
   const btns={po:'modePoBtn',waitron:'modeWaitronBtn',sales:'modeSalesBtn'};
@@ -1884,9 +1890,8 @@ function fillWaitron(r){
   document.getElementById('wApprover').value=r.approver||'';
   document.getElementById('wApproverComments').value=r.approver_comments||'';
   const sel=document.getElementById('wPerson');
-  let names=[...WAITRON_NAMES]; if(r.runner && !names.includes(r.runner)) names=[r.runner].concat(names);
-  const wDef=r.runner||(ME.role==='waitron'?ME.name:'')||names[0]||'';
-  sel.innerHTML=names.map(n=>'<option'+(n===wDef?' selected':'')+'>'+esc(n)+'</option>').join('');
+  let names=[...WAITRON_NAMES]; if(realName(r.runner) && !names.includes(r.runner)) names=[r.runner].concat(names);
+  fillNameSelect(sel, names, realName(r.runner)||(ME.role==='waitron'?realName(ME.name):''));
   const ws=r.sales||{};
   document.getElementById('wExplanation').value=ws.explanation||'';
   document.getElementById('wExplainedAmt').value=ws.explainedAmt||'';
@@ -2163,11 +2168,11 @@ function fillSales(r){
   document.getElementById('sApprover').value=r.approver||'';
   document.getElementById('sApproverComments').value=r.approver_comments||'';
   const sel=document.getElementById('sPerson');
+  const myName=(ME.role==='waitron'?realName(ME.name):'');
   let names=[...WAITRON_NAMES];
-  if(ME.role==='waitron' && ME.name && !names.includes(ME.name)) names.unshift(ME.name);
-  if(r.runner && !names.includes(r.runner)) names.unshift(r.runner);
-  const sDef=r.runner||(ME.role==='waitron'?ME.name:'')||names[0]||'';
-  sel.innerHTML=names.map(n=>'<option'+(n===sDef?' selected':'')+'>'+esc(n)+'</option>').join('');
+  if(myName && !names.includes(myName)) names.unshift(myName);
+  if(realName(r.runner) && !names.includes(r.runner)) names.unshift(r.runner);
+  fillNameSelect(sel, names, realName(r.runner)||myName);
   const db=document.getElementById('denomBody'); db.innerHTML='';
   DENOMS.forEach(v=>{ const c=(s.denoms&&s.denoms[v])||''; const tr=document.createElement('tr'); tr.dataset.val=v;
     tr.innerHTML='<td>'+v+'</td><td class="num"><input type="number" min="0" step="1" value="'+c+'" placeholder="0" oninput="recalcS()"></td><td class="num denomAmt">M0.00</td>'; db.appendChild(tr); });
@@ -2280,7 +2285,7 @@ function gatherSales(){
 }
 function setSStatus(s){
   if(!current)return;
-  if(s==='submitted' && !document.getElementById('sPerson').value){alert('Choose the employee first.');return;}
+  if((s==='submitted'||s==='approved') && !document.getElementById('sPerson').value){alert('Choose the employee first.');return;}
   if(s==='approved'){
     const tips=document.getElementById('sTips');
     if(tips && tips.value.trim()===''){alert('Enter the tips amount before approving — use 0 if there are none.');return;}
