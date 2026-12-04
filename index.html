@@ -1629,7 +1629,10 @@ async function refreshList(){
       // For authoriser: show all active records (draft, returned, authorised) so they can see what's in progress.
       // For approver/viewer: show submitted records waiting for review.
       // For staff (waitron/runner): show draft, returned, and submitted (pending approval) — hide only approved.
-      const attn = isStaff
+      // Waitrons: once a sheet is submitted it leaves their screen — they only see drafts and sheets sent back for correction.
+      const attn = ME.role==='waitron'
+        ? rows.filter(r=>r.status==='returned'||r.status==='draft')
+        : isStaff
         ? rows.filter(r=>r.status==='returned'||r.status==='draft'||r.status==='submitted')
         : ME.role==='authoriser'
           ? rows.filter(r=>r.status==='draft'||r.status==='returned'||r.status==='authorised')
@@ -1637,7 +1640,7 @@ async function refreshList(){
       attn.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
       let attnHtml='';
       if(attn.length){
-        const label=isStaff?'Pending records — submitted, sent back, or unfinished':ME.role==='authoriser'?'Active purchase orders':'Waiting for your review';
+        const label=ME.role==='waitron'?'Sent back for correction, or unfinished':isStaff?'Pending records — submitted, sent back, or unfinished':ME.role==='authoriser'?'Active purchase orders':'Waiting for your review';
         attnHtml='<div style="border:2px solid #b45309;background:rgba(180,83,9,.06);border-radius:10px;margin:0 0 14px;padding:10px 14px;">'
           +'<b style="color:#b45309;">⚠ '+esc(label)+' ('+attn.length+')</b>'
           + attn.map(r=>'<div class="history-item">'+inner(r)+'</div>').join('')
@@ -1651,6 +1654,8 @@ async function refreshList(){
     let dayRows=rows.filter(r=>(r.date||'(no date)')===dateFilter);
     // Staff (waitrons and runners) don't need to see approved records — they're done and filed.
     if(ME.role==='waitron'||ME.role==='runner') dayRows=dayRows.filter(r=>r.status!=='approved');
+    // A waitron also stops seeing a sheet once it is submitted (it comes back only if sent back for correction).
+    if(ME.role==='waitron') dayRows=dayRows.filter(r=>r.status!=='submitted');
     wrap.innerHTML=back+(dayRows.length?'':'<p class="muted">Nothing on this date.</p>');
     dayRows.forEach(r=>{ const el=document.createElement('div'); el.className='history-item'; el.innerHTML=inner(r); wrap.appendChild(el); });
   }catch(e){wrap.innerHTML='<p class="muted">Could not load: '+esc(e.message)+'</p>';}
@@ -2160,19 +2165,22 @@ function openSales(id){
           (r.runner||'').trim().toLowerCase()===myName&&r.date===today);
         if(todayApproved){
           alert('Your sheet for today ('+today+') is already approved. Nothing more to do!');
-          fillSales(todayApproved);
+          showList();
           return;
         }
-        // Open any existing open record (draft / returned / submitted)
+        // Open any existing open record (draft / returned). A submitted sheet is not shown again.
         const existing=rows.find(r=>r.type==='sales'&&
-          ['draft','returned','submitted'].includes(r.status)&&
+          ['draft','returned'].includes(r.status)&&
           (r.runner||'').trim().toLowerCase()===myName);
+        const todaySubmitted=rows.find(r=>r.type==='sales'&&r.status==='submitted'&&
+          (r.runner||'').trim().toLowerCase()===myName&&r.date===today);
         if(existing){
-          const msg=existing.status==='returned'?'sent-back sheet — please correct and resubmit':
-            existing.status==='submitted'?'submitted sheet — waiting for manager review. No need to create another.':
-            'unfinished draft';
+          const msg=existing.status==='returned'?'sent-back sheet — please correct and resubmit':'unfinished draft';
           toast('Opening your '+msg);
           fillSales(existing);
+        } else if(todaySubmitted){
+          alert('Your sheet for today ('+today+') is already submitted and waiting for the manager. Nothing more to do!');
+          showList();
         } else {
           current=blankSales(); current.runner=ME.name; fillSales(current);
         }
@@ -2347,7 +2355,9 @@ function _commitSStatus(s){
   renderSStatus(); applySRole();
   // Save the already-gathered current directly, skipping a second gatherSales() call.
   (async()=>{
-    try{ const g=await mergeLatest(current); const saved=await Store.save(g); current=saved||current; toast('✓ Saved'); }
+    try{ const g=await mergeLatest(current); const saved=await Store.save(g); current=saved||current; toast('✓ Saved');
+      // Once a waitron submits, the sheet leaves their screen: back to the list.
+      if(s==='submitted' && ME.role==='waitron'){ toast('✓ Submitted — sent to the manager'); showList(); } }
     catch(e){ alert('Save failed: '+e.message); }
   })();
 }
