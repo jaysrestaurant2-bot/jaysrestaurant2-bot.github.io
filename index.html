@@ -843,14 +843,43 @@ if (CONFIG.url && CONFIG.key && window.supabase) {
 
 /* ---------- Store: Supabase if configured, else localStorage ---------- */
 const LKEY = 'jays_po_runs';
+// One cash-up sheet per person per day. A DRAFT left over beside a submitted/approved/sent-back
+// sheet for the same person and day is a stray copy: hide it so no summary or report counts it twice.
+const _sKey = r => (r.runner||'').trim().toLowerCase()+'|'+(r.date||'');
+function hideStrayDrafts(rows){
+  const live=new Set();
+  rows.forEach(r=>{ if(r.type==='sales' && r.status!=='draft' && (r.runner||'').trim()) live.add(_sKey(r)); });
+  return rows.filter(r=>!(r.type==='sales' && r.status==='draft' && live.has(_sKey(r))));
+}
+let _saveQ = Promise.resolve();   // saves run one at a time, so a double tap cannot create two records
 const Store = {
   async list(){
-    if(sb){ const {data,error}=await sb.from('runs').select('*').order('date',{ascending:false}); if(error)throw error; return data||[]; }
-    const all=JSON.parse(localStorage.getItem(LKEY)||'{}'); return Object.values(all).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+    if(sb){
+      // Supabase returns at most 1000 rows per request, so read in pages until everything is loaded.
+      let all=[], from=0; const PAGE=1000;
+      for(;;){
+        const {data,error}=await sb.from('runs').select('*').order('date',{ascending:false}).order('id',{ascending:true}).range(from,from+PAGE-1);
+        if(error)throw error; const part=data||[]; all=all.concat(part);
+        if(part.length<PAGE)break; from+=PAGE;
+      }
+      return hideStrayDrafts(all);
+    }
+    const all=JSON.parse(localStorage.getItem(LKEY)||'{}'); return hideStrayDrafts(Object.values(all).sort((a,b)=>(b.date||'').localeCompare(a.date||'')));
   },
-  async save(run){
+  save(run){ const p=_saveQ.then(()=>this._save(run)); _saveQ=p.catch(()=>{}); return p; },
+  async _save(run){
     run.updated_at=new Date().toISOString();
     if(sb){ const payload={...run}; if(!payload.id) delete payload.id;
+      // Block a second cash-up sheet for the same person and day (drafts included).
+      if(run.type==='sales' && (run.runner||'').trim() && run.date){
+        const {data:ex,error:e0}=await sb.from('runs').select('id,status').eq('type','sales').eq('date',run.date).ilike('runner',(run.runner||'').trim().replace(/[\\%_]/g,'\\$&'));
+        if(e0)throw e0;
+        const other=(ex||[]).find(x=>String(x.id)!==String(run.id||''));
+        if(other){
+          if(!run.id && other.status==='draft'){ payload.id=other.id; run.id=other.id; }   // new sheet meets an unfinished draft: carry on in that draft
+          else throw new Error('There is already a cash-up sheet for '+run.runner.trim()+' on '+run.date+' ('+other.status+'). Open that one from the list instead of making a second.');
+        }
+      }
       const {data,error}=await sb.from('runs').upsert(payload).select().single(); if(error)throw error; return data; }
     const all=JSON.parse(localStorage.getItem(LKEY)||'{}'); if(!run.id)run.id='loc-'+Date.now(); all[run.id]=run; localStorage.setItem(LKEY,JSON.stringify(all)); return run;
   },
