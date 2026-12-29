@@ -2447,6 +2447,14 @@ let sumRecords=[], sumDayRec=null, otherDeds=[], sumWFloatMap={}, sumSDLines=[];
 const pettyReturnedOn=(rows,date)=>rows.filter(r=>r.type==='waitron'&&r.date===date&&r.status==='approved').reduce((s,r)=>s+(r.actual_cash||0),0);
 // "Other" deductions typed in on the summary page.
 const otherDedSum=ded=>((ded&&Array.isArray(ded.other))?ded.other:[]).reduce((s,x)=>s+(parseFloat(x.amount)||0),0);
+// A day's deductions the way the summary page works them out: the first saved record for the date, with petty cash taken
+// from the next day's waitron floats when there are any. Returns null when there is nothing to deduct on record.
+function dayDeductions(rows,date){
+  const dr=rows.find(r=>r.type==='salesday'&&r.date===date); const ded=(dr&&dr.sales&&dr.sales.deductions)||null;
+  const nextD=shiftDay(date,1);
+  const petty=rows.filter(r=>r.type==='waitron'&&(r.date||'').slice(0,10)===nextD&&['authorised','submitted','approved'].includes(r.status)).reduce((s,r)=>s+(r.cash_float||0),0);
+  return petty>0?{...(ded||{}),petty}:ded;
+}
 let sumPettyReturned=0, sumPettyWaiting=0; // petty cash handed back on this date (approved sheets only), and sheets not approved yet
 let salesCorrs=[];
 let pendingCarryForwards=[];
@@ -3146,7 +3154,7 @@ async function printRptDaily(){
   const date=document.getElementById('rptDate').value; if(!date){alert('Pick a date first.');return;}
   let rows=[]; try{rows=await Store.list();}catch(e){}
   const salesRecs=rows.filter(r=>r.type==='sales'&&r.date===date);
-  const dayRec=rows.find(r=>r.type==='salesday'&&r.date===date)||null;
+  const dayRec={sales:{deductions:dayDeductions(rows,date)||{}}};
   const poRecs=rows.filter(r=>(r.type||'po')==='po'&&r.date===date);
   document.getElementById('printArea').innerHTML=reportDailySummaryFull(date,salesRecs,dayRec,poRecs,pettyReturnedOn(rows,date));
   document.body.classList.add('printing'); window.print(); setTimeout(()=>document.body.classList.remove('printing'),800);
@@ -3232,10 +3240,9 @@ function _inR(d,from,to){ d=d||''; return d>=from && d<=to; }
 function reportMonthlyCash(month,rows){ return reportCashRange(month+'-01',month+'-31',rows,'Monthly Cash Report — '+month,'MONTH TOTAL'); }
 function reportCashRange(from,to,rows,title,totLabel){
   let h=rptHead(title,'Cash flow summary · Jays Restaurant');
-  const salesByDay={}, poByDay={}, dayRecs={};
+  const salesByDay={}, poByDay={};
   rows.filter(r=>r.type==='sales'&&_inR(r.date,from,to)).forEach(r=>{(salesByDay[r.date]=salesByDay[r.date]||[]).push(r);});
   rows.filter(r=>(r.type||'po')==='po'&&_inR(r.date,from,to)).forEach(r=>{(poByDay[r.date]=poByDay[r.date]||[]).push(r);});
-  rows.filter(r=>r.type==='salesday'&&_inR(r.date,from,to)).forEach(r=>{dayRecs[r.date]=r;});
   const allDays=[...new Set([...Object.keys(salesByDay),...Object.keys(poByDay)])].sort();
   if(!allDays.length){ h+='<p style="color:#6b7785;font-size:13px;">No records found for these dates.</p>'; return h; }
   if(Object.keys(salesByDay).length){
@@ -3244,8 +3251,8 @@ function reportCashRange(from,to,rows,title,totLabel){
     allDays.forEach(d=>{
       const recs=salesByDay[d]||[]; if(!recs.length)return;
       let hand=0,tips=0; recs.forEach(r=>{const t=drawerTotals(r);hand+=t.cash+t.paidShortage;tips+=t.tips;});
-      const pettyRet=pettyReturnedOn(rows,d); const net=hand-tips+pettyRet; const dr=dayRecs[d];
-      const ded=dr&&dr.sales&&dr.sales.deductions?['deposit','petty','cab','fuel','bread','savings'].reduce((s,k)=>s+(dr.sales.deductions[k]||0),0)+otherDedSum(dr.sales.deductions):null;
+      const pettyRet=pettyReturnedOn(rows,d); const net=hand-tips+pettyRet; const dd=dayDeductions(rows,d);
+      const ded=dd?['deposit','petty','cab','fuel','bread','savings'].reduce((s,k)=>s+(dd[k]||0),0)+otherDedSum(dd):null;
       stot+=hand; stipstot+=tips; spettot+=pettyRet; snettot+=net; if(ded!=null)sdedtot+=ded;
       srows.push([esc(d),recs.length+' staff',M(hand),M(tips),M(pettyRet),M(net),ded!=null?M(ded):'—',ded!=null?M(net-ded):'—']);
     });
