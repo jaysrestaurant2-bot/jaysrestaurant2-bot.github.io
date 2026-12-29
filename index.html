@@ -520,7 +520,7 @@
       </div>
 
       <h2 style="margin-top:18px;font-size:15px;">2. Counted vs POS</h2>
-      <p class="hint">The <b>waitron</b> fills in <b>Counted</b> (what they actually have). The <b>manager/accountant</b> fills in <b>Expected/POS</b> and <b>Tips</b> at review time. The Difference flags any shortfall in red.</p>
+      <p class="hint">The <b>waitron</b> fills in <b>Counted</b> (what they actually have). The <b>manager/accountant</b> fills in <b>Expected/POS</b> and <b>Tips</b> at review time. For <b>Cash</b>, type the Loyverse cash amount only: the opening float is added automatically. The Difference flags any shortfall in red.</p>
       <div style="overflow-x:auto;">
       <table id="payTable"><thead><tr><th>Payment type</th><th class="num">Counted (M)</th><th class="num">Expected / POS (M)</th><th class="num">Difference</th></tr></thead>
         <tbody id="payBody"></tbody>
@@ -1546,11 +1546,11 @@ async function mergeLatest(editor){
       if(ME.role==='waitron'){
         editor.sales.tips=ls.tips; editor.sales.settle=ls.settle; editor.sales.explainedAmt=ls.explainedAmt;
         editor.approver=l.approver; editor.approver_comments=l.approver_comments; editor.approved_at=l.approved_at;
-        (editor.sales.pay||[]).forEach(p=>{ if(lm[p.type]) p.expected=lm[p.type].expected; });
+        (editor.sales.pay||[]).forEach(p=>{ if(!lm[p.type]) return; if(p.type==='Cash'){ p.pos=cashPos(lm.Cash,l.cash_float); p.expected=cashExpected(p.pos,editor.cash_float); } else p.expected=lm[p.type].expected; });
       } else if(ME.role==='approver'){
         editor.sales.denoms=ls.denoms; editor.sales.explanation=ls.explanation; editor.sales.shortageReceipt=ls.shortageReceipt;
         editor.runner=l.runner; editor.date=l.date; editor.cash_float=l.cash_float;
-        (editor.sales.pay||[]).forEach(p=>{ if(lm[p.type]) p.counted=lm[p.type].counted; });
+        (editor.sales.pay||[]).forEach(p=>{ if(lm[p.type]) p.counted=lm[p.type].counted; if(p.type==='Cash') p.expected=cashExpected(p.pos,editor.cash_float); });
       }
     } else {
       if(ME.role==='runner'){
@@ -1739,7 +1739,7 @@ function reportSales(){
   h+='<div class="rpt-meta">'+kv('Date',d.date)+kv('Employee',d.runner)+kv('Opening float',M(d.cash_float))+kv('Status',d.status)+'</div>';
   const dr=DENOMS.filter(v=>s.denoms&&s.denoms[v]).map(v=>[M(v),s.denoms[v],M(v*s.denoms[v])]);
   if(dr.length) h+='<h3>Cash count</h3>'+rptTable(['Note (M)','No. notes','Amount (M)'],dr);
-  let td=0; const pr=(s.pay||[]).map(p=>{ const diff=(p.counted||0)-(p.expected||0); td+=diff; return [esc(p.type),M(p.counted||0),M(p.expected||0),'<span class="'+(diff<0?'rpt-neg':'rpt-pos')+'">'+M(diff)+'</span>']; });
+  let td=0; const pr=(s.pay||[]).map(p=>{ const diff=(p.counted||0)-(p.expected||0); td+=diff; return [esc(p.type)+(p.type==='Cash'&&p.pos!=null?' <span style="font-size:11px;">(Loyverse '+M(p.pos)+' + float '+M(d.cash_float||0)+')</span>':''),M(p.counted||0),M(p.expected||0),'<span class="'+(diff<0?'rpt-neg':'rpt-pos')+'">'+M(diff)+'</span>']; });
   h+='<h3>Counted vs POS</h3>'+rptTable(['Payment type','Counted (M)','Expected (M)','Difference'],pr);
   h+='<div class="rpt-tot">Opening float '+M(d.cash_float||0)+' + cash counted '+M((s.pay||[]).filter(p=>p.type==='Cash').reduce((a,p)=>a+(p.counted||0),0))+' = Total cash '+M((d.cash_float||0)+(s.pay||[]).filter(p=>p.type==='Cash').reduce((a,p)=>a+(p.counted||0),0))+'</div>';
   h+='<div class="rpt-tot">Tips: '+M(s.tips||0)+' &nbsp;&middot;&nbsp; Total difference: <span class="'+(allowDiff(td)<0?'rpt-neg':'rpt-pos')+'">'+M(td)+'</span></div>';
@@ -2153,6 +2153,13 @@ function blankSales(){
     authoriser:'', approver:'', approver_comments:'', approved_at:null,
     po_number:'',po_budget:0,card_limit:0,auth_notes:'',purchases:[],trips:[],actual_cash:0,floats:[],po_doc:null,receipts:[]};
 }
+/* Cash row: the manager types the Loyverse cash only (saved as pay.pos); expected = Loyverse cash + opening float.
+   pay.expected still holds the total INCLUDING the float, as it always has, so summaries and reports are unchanged.
+   Sheets saved before this change have no pos: it is worked back from the saved total, so the float is never added twice. */
+function r2(v){ return Math.round(v*100)/100; }
+function cashPos(p,fl){ if(p&&p.pos!=null) return p.pos; return (p&&p.expected)?r2(p.expected-(fl||0)):null; }
+function cashExpected(pos,fl){ return pos==null?0:r2(pos+(fl||0)); }
+function readCashPos(tr){ const v=parseFloat((tr.querySelector('.payExpected')||{}).value); return isNaN(v)?null:v; }
 function openSales(id){
   if(id){ Store.list().then(rows=>{ const r=rows.find(x=>String(x.id)===String(id)); if(r)fillSales(r); }); }
   else if(ME.role==='waitron'){
@@ -2215,7 +2222,7 @@ function fillSales(r){
     tr.innerHTML='<td>'+v+'</td><td class="num"><input type="number" min="0" step="1" value="'+c+'" placeholder="0" oninput="recalcS()"></td><td class="num denomAmt">M0.00</td>'; db.appendChild(tr); });
   const pb=document.getElementById('payBody'); pb.innerHTML=''; const payMap={}; (s.pay||[]).forEach(p=>payMap[p.type]=p);
   SALES_PAY.forEach(t=>{ const p=payMap[t]||{}; const tr=document.createElement('tr'); tr.dataset.type=t;
-    if(t==='Cash'){ tr.innerHTML='<td>Cash</td><td class="num payCountedCell">M0.00</td><td class="num"><input class="payExpected" type="number" step="0.01" value="'+(p.expected??'')+'" placeholder="0.00" oninput="recalcS()"></td><td class="num payDiff">M0.00</td>'; }
+    if(t==='Cash'){ tr.innerHTML='<td>Cash</td><td class="num payCountedCell">M0.00</td><td class="num"><input class="payExpected" type="number" step="0.01" value="'+(cashPos(p,r.cash_float)??'')+'" placeholder="Loyverse cash" oninput="recalcS()"><div class="cashExpNote muted" style="font-size:12px;margin-top:3px;"></div></td><td class="num payDiff">M0.00</td>'; }
     else {
       // All non-cash types use itemised transaction lines
       const lines=Array.isArray(p.lines)&&p.lines.length?p.lines:(p.counted>0?[p.counted]:[null]);
@@ -2268,7 +2275,12 @@ function recalcS(){
     } else {
       counted=parseFloat((tr.querySelector('.payCounted')||{}).value)||0;
     }
-    const rawExpected = parseFloat((tr.querySelector('.payExpected')||{}).value)||0;
+    let rawExpected = parseFloat((tr.querySelector('.payExpected')||{}).value)||0;
+    if(type==='Cash'){
+      const fl=parseFloat(document.getElementById('sOpening').value)||0, pos=readCashPos(tr);
+      rawExpected=cashExpected(pos,fl);
+      const n=tr.querySelector('.cashExpNote'); if(n) n.innerHTML=pos==null?'+ float '+M(fl):'+ float '+M(fl)+' = <b>Expected '+M(rawExpected)+'</b>';
+    }
     const expected = rawExpected + (corrAdj[type]||0);
     const diff=counted-expected; totalDiff+=diff;
     const d=tr.querySelector('.payDiff'); if(d){ d.textContent=(diff>=0?'+ ':'– ')+M(Math.abs(diff));
@@ -2304,6 +2316,7 @@ function gatherSales(){
       lines=vals.filter(v=>v>0);
       counted=vals.reduce((s,v)=>s+v,0);
     } else { counted=parseFloat((tr.querySelector('.payCounted')||{}).value)||0; }
+    if(type==='Cash'){ const pos=readCashPos(tr); return {type,counted,expected:cashExpected(pos,current.cash_float),pos}; }
     const expected=parseFloat((tr.querySelector('.payExpected')||{}).value)||0;
     return lines!==undefined ? {type,counted,expected,lines} : {type,counted,expected};
   });
