@@ -588,7 +588,7 @@
     </div>
     <div class="card">
       <h2>Daily sales summary — <span id="sumDateLabel">—</span></h2>
-      <p class="hint">Every waitron's drawer for this date. <b>Total cash</b> = cash counted (what the waitron is holding, which already includes their opening float). <b>Net cash</b> = total cash − tips. Shortfalls flag in red.</p>
+      <p class="hint">Every waitron's drawer for this date. <b>Total cash</b> = cash counted (what the waitron is holding, which already includes their opening float). <b>Net cash</b> = total cash − tips. Petty cash returned is added under End of day. Shortfalls flag in red.</p>
       <div id="sumDrawers" style="overflow-x:auto;"></div>
     </div>
     <div class="card">
@@ -596,8 +596,10 @@
       <div class="recon">
         <div class="lbl">Total cash (counted)</div><div class="amt" id="sumCash">M0.00</div>
         <div class="lbl">– Total tips</div><div class="amt" id="sumTips">M0.00</div>
+        <div class="lbl">+ Petty cash returned</div><div class="amt" id="sumPettyRet">M0.00</div>
         <div class="lbl total">Net cash</div><div class="amt total" id="sumNet">M0.00</div>
       </div>
+      <p class="hint" id="sumPettyRetNote" style="margin-top:8px;"></p>
       <p class="hint" style="margin-top:14px;">Deductions taken from the cash before banking:</p>
       <div class="grid g4">
         <div><label>Deposit (M)</label><input type="number" step="0.01" id="dDeposit" oninput="recalcSummary()"></div>
@@ -1776,9 +1778,10 @@ function reportSummary(){
     +'<tbody>'
     +'<tr style="border-bottom:1px solid #ccc;"><td style="padding:3px 8px;">Total cash (counted + paid shortages)</td><td class="num" style="padding:3px 6px;"><b>'+M(gtHand)+'</b></td></tr>'
     +(gtTips>0?'<tr><td style="padding:2px 8px;">– Tips</td><td class="num" style="padding:2px 6px;">'+M(gtTips)+'</td></tr>':'')
-    +'<tr style="border-top:1px solid #ccc;border-bottom:1px solid #ccc;"><td style="padding:3px 8px;"><b>Net cash</b></td><td class="num" style="padding:3px 6px;"><b>'+M(gtNet)+'</b></td></tr>'
+    +(sumPettyReturned>0?'<tr><td style="padding:2px 8px;">+ Petty cash returned</td><td class="num" style="padding:2px 6px;">'+M(sumPettyReturned)+'</td></tr>':'')
+    +'<tr style="border-top:1px solid #ccc;border-bottom:1px solid #ccc;"><td style="padding:3px 8px;"><b>Net cash</b></td><td class="num" style="padding:3px 6px;"><b>'+M(gtNet+sumPettyReturned)+'</b></td></tr>'
     +dedLines
-    +(dedTotal>0?'<tr style="border-top:2px solid #333;"><td style="padding:4px 8px;"><b>Cash in hand</b></td><td class="num" style="padding:4px 6px;"><b>'+M(gtNet-dedTotal)+'</b></td></tr>':'')
+    +(dedTotal>0?'<tr style="border-top:2px solid #333;"><td style="padding:4px 8px;"><b>Cash in hand</b></td><td class="num" style="padding:4px 6px;"><b>'+M(gtNet+sumPettyReturned-dedTotal)+'</b></td></tr>':'')
     +'</tbody></table>';
   return h;
 }
@@ -2440,6 +2443,9 @@ function removeShortRcpt(i){
 
 /* ========================= DAILY SALES SUMMARY (roll-up) ========================= */
 let sumRecords=[], sumDayRec=null, otherDeds=[], sumWFloatMap={}, sumSDLines=[];
+// Unspent petty cash handed back on a date: approved waitron petty cash sheets only.
+const pettyReturnedOn=(rows,date)=>rows.filter(r=>r.type==='waitron'&&r.date===date&&r.status==='approved').reduce((s,r)=>s+(r.actual_cash||0),0);
+let sumPettyReturned=0, sumPettyWaiting=0; // petty cash handed back on this date (approved sheets only), and sheets not approved yet
 let salesCorrs=[];
 let pendingCarryForwards=[];
 /* Helper: find NEXT-day waitron floats (floats for D+1 come from D's cash), update dPetty, silently save.
@@ -2499,6 +2505,10 @@ async function loadSummary(){
   sumDayRec=rows.find(r=>r.type==='salesday' && r.date===date)||null;
   // Sum of "Starting drawer" expense lines across all waitron petty cash records for this date.
   // This is the total cash drawn from petty cash for starting drawers — should match sum of opening floats in daily sales.
+  // Unspent petty cash handed back on this date. It is not in any drawer count, so it is added to the day's net cash.
+  const pettyDay=rows.filter(r=>r.type==='waitron' && r.date===date);
+  sumPettyReturned=pettyReturnedOn(rows,date);
+  sumPettyWaiting=pettyDay.filter(r=>['authorised','submitted','returned'].includes(r.status)).length;
   sumWFloatMap={}; sumSDLines=[];
   rows.filter(r=>r.type==='waitron' && r.date===date && ['authorised','submitted','approved'].includes(r.status))
     .forEach(r=>{
@@ -2725,11 +2735,13 @@ function renderSummary(){
 function recalcSummary(){
   let totalCash=0, totalTips=0;
   sumRecords.forEach(r=>{ const t=drawerTotals(r); totalCash+=t.cash+t.paidShortage; totalTips+=t.tips; });
-  const net=totalCash-totalTips;
+  const net=totalCash-totalTips+sumPettyReturned;
   const fixedDed=['dDeposit','dPetty','dCab','dFuel','dBread','dSavings'].reduce((s,id)=>s+snum(id),0);
   const otherDedTotal=otherDeds.reduce((s,d)=>s+(parseFloat(d.amount)||0),0);
   const ded=fixedDed+otherDedTotal;
-  set('sumCash',M(totalCash)); set('sumTips',M(totalTips)); set('sumNet',M(net)); set('sumCIH',M(net-ded));
+  set('sumCash',M(totalCash)); set('sumTips',M(totalTips)); set('sumPettyRet',M(sumPettyReturned)); set('sumNet',M(net));
+  set('sumPettyRetNote',sumPettyWaiting?'Petty cash for this date is not approved yet. The money returned is added to net cash once it is approved.':'');
+  set('sumCIH',M(net-ded));
 }
 async function saveSummary(){
   const date=document.getElementById('sumDate').value;
@@ -3134,7 +3146,7 @@ async function printRptDaily(){
   const salesRecs=rows.filter(r=>r.type==='sales'&&r.date===date);
   const dayRec=rows.find(r=>r.type==='salesday'&&r.date===date)||null;
   const poRecs=rows.filter(r=>(r.type||'po')==='po'&&r.date===date);
-  document.getElementById('printArea').innerHTML=reportDailySummaryFull(date,salesRecs,dayRec,poRecs);
+  document.getElementById('printArea').innerHTML=reportDailySummaryFull(date,salesRecs,dayRec,poRecs,pettyReturnedOn(rows,date));
   document.body.classList.add('printing'); window.print(); setTimeout(()=>document.body.classList.remove('printing'),800);
 }
 async function printRptPODay(){
@@ -3159,7 +3171,7 @@ async function printRptMonthlyShortages(){
 }
 
 /* Full-day report: all waitron cash-ups + all PO runs for a date */
-function reportDailySummaryFull(date,salesRecs,dayRec,poRecs){
+function reportDailySummaryFull(date,salesRecs,dayRec,poRecs,pettyRet=0){
   let h=rptHead('Daily Cash Report — '+date,'All departments · Jays Restaurant');
   if(salesRecs.length){
     h+='<h3>Sales cash-up</h3>';
@@ -3173,8 +3185,8 @@ function reportDailySummaryFull(date,salesRecs,dayRec,poRecs){
     h+=rptTable(['Employee'].concat(cols).concat(['Total cash','Tips','Net cash','Diff','Status']),bdy);
     const ded=(dayRec&&dayRec.sales&&dayRec.sales.deductions)||{};
     const dedTotal=['deposit','petty','cab','fuel','bread','savings'].reduce((s,k)=>s+(ded[k]||0),0);
-    const net=gtHand-gtTips;
-    h+='<div class="rpt-tot">Total cash: '+M(gtHand)+' &middot; Tips: '+M(gtTips)+' &middot; Net cash: '+M(net);
+    const net=gtHand-gtTips+pettyRet;
+    h+='<div class="rpt-tot">Total cash: '+M(gtHand)+' &middot; Tips: '+M(gtTips)+(pettyRet>0?' &middot; Petty cash returned: '+M(pettyRet):'')+' &middot; Net cash: '+M(net);
     if(dedTotal>0) h+='<br>Deductions — Deposit: '+M(ded.deposit||0)+' &middot; Petty cash: '+M(ded.petty||0)+' &middot; Cab: '+M(ded.cab||0)+' &middot; Fuel: '+M(ded.fuel||0)+' &middot; Bread: '+M(ded.bread||0)+' &middot; Savings: '+M(ded.savings||0)+'<br><b>Cash in hand: '+M(net-dedTotal)+'</b>';
     h+='</div>';
   } else { h+='<p style="color:#6b7785;font-size:13px;">No sales cash-ups recorded for this date.</p>'; }
@@ -3225,17 +3237,17 @@ function reportCashRange(from,to,rows,title,totLabel){
   if(!allDays.length){ h+='<p style="color:#6b7785;font-size:13px;">No records found for these dates.</p>'; return h; }
   if(Object.keys(salesByDay).length){
     h+='<h3>Daily sales (cash-up summary)</h3>';
-    let srows=[],stot=0,stipstot=0,snettot=0,sdedtot=0;
+    let srows=[],stot=0,stipstot=0,spettot=0,snettot=0,sdedtot=0;
     allDays.forEach(d=>{
       const recs=salesByDay[d]||[]; if(!recs.length)return;
       let hand=0,tips=0; recs.forEach(r=>{const t=drawerTotals(r);hand+=t.cash;tips+=t.tips;});
-      const net=hand-tips; const dr=dayRecs[d];
+      const pettyRet=pettyReturnedOn(rows,d); const net=hand-tips+pettyRet; const dr=dayRecs[d];
       const ded=dr&&dr.sales&&dr.sales.deductions?['deposit','petty','cab','fuel','bread','savings'].reduce((s,k)=>s+(dr.sales.deductions[k]||0),0):null;
-      stot+=hand; stipstot+=tips; snettot+=net; if(ded!=null)sdedtot+=ded;
-      srows.push([esc(d),recs.length+' staff',M(hand),M(tips),M(net),ded!=null?M(ded):'—',ded!=null?M(net-ded):'—']);
+      stot+=hand; stipstot+=tips; spettot+=pettyRet; snettot+=net; if(ded!=null)sdedtot+=ded;
+      srows.push([esc(d),recs.length+' staff',M(hand),M(tips),M(pettyRet),M(net),ded!=null?M(ded):'—',ded!=null?M(net-ded):'—']);
     });
-    srows.push([totLabel,'',M(stot),M(stipstot),M(snettot),M(sdedtot),M(snettot-sdedtot)]);
-    h+=rptTable(['Date','Staff','Total cash','Tips','Net cash','Deductions','Cash in hand'],srows);
+    srows.push([totLabel,'',M(stot),M(stipstot),M(spettot),M(snettot),M(sdedtot),M(snettot-sdedtot)]);
+    h+=rptTable(['Date','Staff','Total cash','Tips','Petty cash returned','Net cash','Deductions','Cash in hand'],srows);
   }
   if(Object.keys(poByDay).length){
     h+='<h3>Purchase orders (stock runs)</h3>';
